@@ -20,6 +20,8 @@ import os
 import re
 import shutil
 import subprocess
+import tarfile
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Optional
@@ -45,6 +47,75 @@ log = logging.getLogger("hyperframes_compose")
 _IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif", ".webp", ".gif"}
 _VIDEO_EXTENSIONS = {".mp4", ".mov", ".webm", ".mkv", ".m4v"}
 _AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
+
+_GSAP_VERSION = "3.14.2"
+_GSAP_CDN_URL = f"https://cdn.jsdelivr.net/npm/gsap@{_GSAP_VERSION}/dist/gsap.min.js"
+
+
+def stage_gsap(workspace: Path) -> str:
+    """Vendor gsap.min.js into a HyperFrames workspace when obtainable.
+
+    Sandboxed environments (CI, remote agent containers) often allow the
+    npm registry but block public CDNs, which makes the CDN <script> tag
+    fail validate/render in headless Chrome. Prefer a local copy; fall
+    back to the CDN URL only when none can be staged.
+
+    Returns the script src relative to the workspace root
+    ("assets/gsap.min.js"), or the CDN URL on fallback.
+    """
+    target = workspace / "assets" / "gsap.min.js"
+    if target.is_file():
+        return "assets/gsap.min.js"
+    source = _locate_or_fetch_gsap()
+    if source:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+        return "assets/gsap.min.js"
+    log.warning(
+        "Could not stage a local gsap.min.js; composition will load GSAP "
+        "from the CDN (%s). Renders will fail if the CDN is unreachable.",
+        _GSAP_CDN_URL,
+    )
+    return _GSAP_CDN_URL
+
+
+def _locate_or_fetch_gsap() -> Optional[Path]:
+    """Find gsap.min.js locally, or fetch it once from the npm registry."""
+    repo_root = Path(__file__).resolve().parents[2]
+    cache = Path.home() / ".cache" / "openmontage" / f"gsap-{_GSAP_VERSION}.min.js"
+    candidates = [
+        cache,
+        repo_root / "remotion-composer" / "node_modules" / "gsap" / "dist" / "gsap.min.js",
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    try:
+        with tempfile.TemporaryDirectory(prefix="gsap_pack_") as tmp:
+            proc = subprocess.run(
+                ["npm", "pack", f"gsap@{_GSAP_VERSION}", "--silent"],
+                cwd=tmp,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            if proc.returncode != 0:
+                log.debug("npm pack gsap failed: %s", proc.stderr.strip())
+                return None
+            tarballs = list(Path(tmp).glob("gsap-*.tgz"))
+            if not tarballs:
+                return None
+            with tarfile.open(tarballs[0]) as tf:
+                member = tf.extractfile("package/dist/gsap.min.js")
+                if member is None:
+                    return None
+                data = member.read()
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_bytes(data)
+        return cache
+    except (OSError, subprocess.SubprocessError, tarfile.TarError) as exc:
+        log.debug("gsap fetch via npm registry failed: %s", exc)
+        return None
 
 
 class HyperFramesCompose(BaseTool):
@@ -527,6 +598,7 @@ class HyperFramesCompose(BaseTool):
             css_vars=css_vars,
             title=edit_decisions.get("metadata", {}).get("title")
             or f"OpenMontage {edit_decisions.get('renderer_family', 'composition')}",
+            gsap_src=stage_gsap(workspace),
         )
         (workspace / "index.html").write_text(html, encoding="utf-8")
 
@@ -941,6 +1013,7 @@ class HyperFramesCompose(BaseTool):
         total_duration: float,
         css_vars: dict[str, str],
         title: str,
+        gsap_src: str = _GSAP_CDN_URL,
     ) -> str:
         """Emit a HyperFrames-contract-compliant index.html.
 
@@ -1012,7 +1085,7 @@ class HyperFramesCompose(BaseTool):
     .clip.text-card h1 {{ font-family: var(--font-heading); font-weight: 700; font-size: 96px; line-height: 1.1; margin: 0; color: var(--color-fg); }}
     .clip.text-card .subtitle {{ font-size: 36px; margin-top: 24px; color: var(--color-accent); }}
   </style>
-  <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+  <script src="{self._escape_attr(gsap_src)}"></script>
 </head>
 <body>
   <div data-composition-id="root" data-start="0" data-duration="{self._f(total_duration)}" data-width="{width}" data-height="{height}">
