@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0d12" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>AR Ruler — Camera Tape Measure</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📏</text></svg>" />
+  <style>
+    :root {
+      --bg: #0b0d12;
+      --panel: rgba(18, 21, 30, 0.82);
+      --panel-solid: #12151e;
+      --accent: #37e0a6;
+      --accent-2: #4aa8ff;
+      --text: #eef2f8;
+      --muted: #9aa4b6;
+      --danger: #ff5d6c;
+      --radius: 16px;
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0; padding: 0; height: 100%; width: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      -webkit-user-select: none; user-select: none;
+      overscroll-behavior: none;
+    }
+
+    canvas { display: block; }
+
+    /* ---------- Start / landing screen ---------- */
+    #landing {
+      position: fixed; inset: 0; z-index: 20;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      text-align: center;
+      padding: calc(24px + var(--safe-top)) 24px calc(24px + var(--safe-bottom));
+      background:
+        radial-gradient(1200px 600px at 50% -10%, rgba(74,168,255,0.16), transparent 60%),
+        radial-gradient(900px 500px at 50% 110%, rgba(55,224,166,0.14), transparent 60%),
+        var(--bg);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+    .brand .ic { font-size: 40px; filter: drop-shadow(0 4px 14px rgba(55,224,166,0.4)); }
+    .brand h1 {
+      font-size: 26px; font-weight: 800; letter-spacing: -0.5px; margin: 0;
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    #landing p.sub { color: var(--muted); max-width: 440px; margin: 6px 0 26px; line-height: 1.5; font-size: 15px; }
+
+    .steps { display: grid; gap: 12px; max-width: 380px; width: 100%; margin-bottom: 28px; text-align: left; }
+    .step { display: flex; align-items: center; gap: 14px; background: var(--panel); border: 1px solid rgba(255,255,255,0.06);
+            padding: 12px 14px; border-radius: 12px; }
+    .step .n { flex: 0 0 28px; height: 28px; display: grid; place-items: center; border-radius: 50%;
+               background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #06251b; font-weight: 800; font-size: 14px; }
+    .step .t { font-size: 14px; color: var(--text); }
+    .step .t b { color: #fff; }
+
+    .btn {
+      appearance: none; border: none; cursor: pointer;
+      font-family: inherit; font-weight: 700; font-size: 16px;
+      color: #05221a; background: linear-gradient(135deg, var(--accent), #2fd0d0);
+      padding: 16px 30px; border-radius: 999px;
+      box-shadow: 0 10px 30px rgba(55,224,166,0.35);
+      transition: transform 0.12s ease, box-shadow 0.12s ease, opacity 0.2s;
+    }
+    .btn:active { transform: translateY(1px) scale(0.99); box-shadow: 0 6px 18px rgba(55,224,166,0.3); }
+    .btn:disabled { opacity: 0.55; box-shadow: none; cursor: default; }
+    .btn.ghost { background: transparent; color: var(--text); border: 1px solid rgba(255,255,255,0.14); box-shadow: none; font-weight: 600; }
+
+    #status {
+      margin-top: 18px; font-size: 13px; color: var(--muted); max-width: 420px; line-height: 1.5;
+      min-height: 20px;
+    }
+    #status.err { color: var(--danger); }
+    #status a { color: var(--accent-2); }
+
+    /* ---------- In-AR DOM overlay ---------- */
+    #ar-ui {
+      position: fixed; inset: 0; z-index: 10;
+      display: none; pointer-events: none;
+      padding: var(--safe-top) 0 var(--safe-bottom);
+    }
+    #ar-ui.active { display: block; }
+
+    /* Top readout */
+    #readout {
+      position: absolute; top: calc(14px + var(--safe-top)); left: 50%; transform: translateX(-50%);
+      background: var(--panel); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 14px; padding: 10px 18px; text-align: center; min-width: 190px;
+      box-shadow: 0 8px 26px rgba(0,0,0,0.4);
+    }
+    #readout .big { font-size: 30px; font-weight: 800; letter-spacing: -0.5px; line-height: 1.05; }
+    #readout .big .unit { font-size: 15px; color: var(--muted); font-weight: 600; margin-left: 3px; }
+    #readout .label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; margin-top: 2px; }
+
+    /* Hint pill */
+    #hint {
+      position: absolute; top: calc(96px + var(--safe-top)); left: 50%; transform: translateX(-50%);
+      background: rgba(0,0,0,0.5); backdrop-filter: blur(6px);
+      border-radius: 999px; padding: 7px 16px; font-size: 13px; color: #e8edf5;
+      white-space: nowrap; transition: opacity 0.3s; border: 1px solid rgba(255,255,255,0.06);
+    }
+
+    /* Unit switch */
+    #units {
+      position: absolute; top: calc(14px + var(--safe-top)); right: 14px;
+      display: flex; flex-direction: column; gap: 4px; pointer-events: auto;
+      background: var(--panel); border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 12px; padding: 4px; backdrop-filter: blur(12px);
+    }
+    #units button {
+      appearance: none; border: none; background: transparent; color: var(--muted);
+      font-family: inherit; font-weight: 700; font-size: 12px; padding: 7px 10px; border-radius: 8px; cursor: pointer;
+      min-width: 40px;
+    }
+    #units button.on { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #06251b; }
+
+    /* Bottom controls */
+    #controls {
+      position: absolute; bottom: calc(22px + var(--safe-bottom)); left: 0; right: 0;
+      display: flex; align-items: center; justify-content: center; gap: 20px; pointer-events: none;
+    }
+    .cbtn {
+      pointer-events: auto; appearance: none; border: none; cursor: pointer;
+      display: grid; place-items: center; font-family: inherit;
+      background: var(--panel); color: var(--text); border: 1px solid rgba(255,255,255,0.1);
+      backdrop-filter: blur(12px); box-shadow: 0 8px 22px rgba(0,0,0,0.45);
+      transition: transform 0.12s ease, opacity 0.2s;
+    }
+    .cbtn:active { transform: scale(0.92); }
+    .cbtn:disabled { opacity: 0.4; }
+    .cbtn.side { width: 54px; height: 54px; border-radius: 50%; font-size: 20px; }
+    .cbtn.capture {
+      width: 82px; height: 82px; border-radius: 50%;
+      background: linear-gradient(135deg, var(--accent), #2fd0d0); color: #06251b;
+      border: 4px solid rgba(255,255,255,0.85); font-size: 13px; font-weight: 800; text-align: center; line-height: 1.1;
+      box-shadow: 0 10px 30px rgba(55,224,166,0.45);
+    }
+    .cbtn.capture .sub { font-size: 9px; opacity: 0.7; font-weight: 700; }
+    .cbtn .cap-ic { font-size: 26px; }
+
+    #exit {
+      position: absolute; bottom: calc(30px + var(--safe-bottom)); right: 18px;
+      pointer-events: auto; appearance: none; border: none; cursor: pointer;
+      background: rgba(255,93,108,0.16); color: var(--danger); border: 1px solid rgba(255,93,108,0.35);
+      border-radius: 999px; padding: 10px 16px; font-family: inherit; font-weight: 700; font-size: 13px;
+      backdrop-filter: blur(10px);
+    }
+
+    /* Toast */
+    #toast {
+      position: absolute; bottom: calc(120px + var(--safe-bottom)); left: 50%; transform: translateX(-50%) translateY(10px);
+      background: rgba(0,0,0,0.72); color: #fff; padding: 10px 18px; border-radius: 999px; font-size: 14px;
+      opacity: 0; transition: opacity 0.25s, transform 0.25s; white-space: nowrap; pointer-events: none;
+      border: 1px solid rgba(255,255,255,0.08);
+    }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    .hidden { display: none !important; }
+    .fade { opacity: 0 !important; }
+  </style>
+</head>
+<body>
+  <!-- ================= Landing ================= -->
+  <div id="landing">
+    <div class="brand">
+      <span class="ic">📏</span>
+      <h1>AR Ruler</h1>
+    </div>
+    <p class="sub">Turn your phone's camera into a tape measure. Point at a surface, tap to drop points, and read real-world distances in AR.</p>
+
+    <div class="steps">
+      <div class="step"><span class="n">1</span><span class="t">Slowly <b>scan a flat surface</b> — a floor, wall, or table — so AR can lock on.</span></div>
+      <div class="step"><span class="n">2</span><span class="t">Aim the glowing ring, then tap <b>Add point</b> to drop a marker.</span></div>
+      <div class="step"><span class="n">3</span><span class="t">Move to the next point and tap again — the <b>distance</b> appears live.</span></div>
+    </div>
+
+    <button id="start" class="btn" disabled>Checking device…</button>
+    <div id="status">Looking for AR support…</div>
+  </div>
+
+  <!-- ================= AR overlay UI ================= -->
+  <div id="ar-ui">
+    <div id="readout">
+      <div class="big"><span id="dist-val">0.0</span><span class="unit" id="dist-unit">cm</span></div>
+      <div class="label" id="dist-label">Last segment</div>
+    </div>
+
+    <div id="hint">Find a surface, then tap ⊕ to place your first point</div>
+
+    <div id="units">
+      <button data-u="m" class="on">m</button>
+      <button data-u="cm">cm</button>
+      <button data-u="in">in</button>
+      <button data-u="ft">ft</button>
+    </div>
+
+    <div id="controls">
+      <button id="undo" class="cbtn side" title="Undo last point" disabled>↶</button>
+      <button id="capture" class="cbtn capture">⊕<span class="sub">ADD POINT</span></button>
+      <button id="clear" class="cbtn side" title="Clear all" disabled>🗑</button>
+    </div>
+
+    <button id="exit">✕ Exit AR</button>
+
+    <div id="toast"></div>
+  </div>
+
+  <!-- Three.js via import map (loaded from CDN when served online) -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    // ---------- State ----------
+    const state = {
+      unit: 'm',
+      points: [],        // THREE.Vector3 anchors in world space
+      markerMeshes: [],  // visual dots
+      segMeshes: [],     // tube/line meshes per segment
+      labels: [],        // {sprite, seg:[i,j]}
+      reticleVisible: false,
+      lastLen: 0,        // meters of the most recent segment
+    };
+
+    const UNIT = {
+      m:  { f: 1,        d: 2, label: 'm'  },
+      cm: { f: 100,      d: 1, label: 'cm' },
+      in: { f: 39.3701,  d: 1, label: 'in' },
+      ft: { f: 3.28084,  d: 2, label: 'ft' },
+    };
+
+    // ---------- DOM ----------
+    const $ = (s) => document.querySelector(s);
+    const landing = $('#landing');
+    const startBtn = $('#start');
+    const statusEl = $('#status');
+    const arUI = $('#ar-ui');
+    const distVal = $('#dist-val');
+    const distUnit = $('#dist-unit');
+    const distLabel = $('#dist-label');
+    const hintEl = $('#hint');
+    const undoBtn = $('#undo');
+    const clearBtn = $('#clear');
+    const captureBtn = $('#capture');
+    const exitBtn = $('#exit');
+    const toastEl = $('#toast');
+
+    let renderer, scene, camera, reticle, hitTestSource = null, localSpace = null, xrSession = null;
+    let previewLine = null;   // dashed line from last point to reticle
+    let previewLabel = null;
+
+    // ---------- Support detection ----------
+    async function detectSupport() {
+      if (!('xr' in navigator)) {
+        return fail('WebXR is not available in this browser.',
+          'Open this page in <b>Chrome on an Android phone</b> (ARCore) or a WebXR headset. Desktop browsers and iOS Safari do not support WebXR AR yet.');
+      }
+      if (!window.isSecureContext) {
+        return fail('AR needs a secure connection (HTTPS).',
+          'Serve this page over <b>https://</b> or <b>localhost</b>. Camera-based AR is blocked on plain http.');
+      }
+      let supported = false;
+      try { supported = await navigator.xr.isSessionSupported('immersive-ar'); } catch (e) { supported = false; }
+      if (!supported) {
+        return fail('This device reports no immersive-AR support.',
+          'You need an <b>ARCore-capable Android phone with Chrome</b>, or a WebXR-capable headset.');
+      }
+      startBtn.disabled = false;
+      startBtn.textContent = 'Start measuring';
+      statusEl.classList.remove('err');
+      statusEl.innerHTML = '✓ AR is ready on this device. Tap start and allow camera access.';
+    }
+
+    function fail(msg, detail) {
+      startBtn.disabled = true;
+      startBtn.textContent = 'AR unavailable';
+      statusEl.classList.add('err');
+      statusEl.innerHTML = `<b>${msg}</b><br>${detail}`;
+    }
+
+    // ---------- Three.js scene ----------
+    function initScene() {
+      scene = new THREE.Scene();
+      camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 40);
+
+      const light = new THREE.HemisphereLight(0xffffff, 0x334455, 1.4);
+      scene.add(light);
+      const dir = new THREE.DirectionalLight(0xffffff, 0.6);
+      dir.position.set(0.5, 1, 0.25);
+      scene.add(dir);
+
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(window.devicePixelRatio);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.xr.enabled = true;
+      document.body.appendChild(renderer.domElement);
+
+      // Reticle — ring that snaps to detected surfaces
+      const ringGeo = new THREE.RingGeometry(0.045, 0.06, 40).rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({ color: 0x37e0a6, transparent: true, opacity: 0.95 });
+      reticle = new THREE.Mesh(ringGeo, ringMat);
+      const dotGeo = new THREE.CircleGeometry(0.008, 24).rotateX(-Math.PI / 2);
+      reticle.add(new THREE.Mesh(dotGeo, ringMat.clone()));
+      reticle.matrixAutoUpdate = false;
+      reticle.visible = false;
+      scene.add(reticle);
+
+      window.addEventListener('resize', onResize);
+    }
+
+    function onResize() {
+      if (!renderer) return;
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+
+    // ---------- Session ----------
+    async function startAR() {
+      if (!renderer) initScene();
+      try {
+        xrSession = await navigator.xr.requestSession('immersive-ar', {
+          requiredFeatures: ['hit-test', 'local-floor'],
+          optionalFeatures: ['dom-overlay', 'anchors'],
+          domOverlay: { root: arUI },
+        });
+      } catch (e) {
+        // Retry without local-floor (some devices only expose 'local')
+        try {
+          xrSession = await navigator.xr.requestSession('immersive-ar', {
+            requiredFeatures: ['hit-test'],
+            optionalFeatures: ['dom-overlay'],
+            domOverlay: { root: arUI },
+          });
+        } catch (e2) {
+          statusEl.classList.add('err');
+          statusEl.innerHTML = `<b>Could not start AR.</b><br>${e2.message || e2}`;
+          return;
+        }
+      }
+
+      arUI.classList.add('active');
+      landing.classList.add('hidden');
+
+      await renderer.xr.setSession(xrSession);
+
+      const viewerSpace = await xrSession.requestReferenceSpace('viewer');
+      hitTestSource = await xrSession.requestHitTestSource({ space: viewerSpace });
+      try {
+        localSpace = await xrSession.requestReferenceSpace('local-floor');
+      } catch {
+        localSpace = await xrSession.requestReferenceSpace('local');
+      }
+      renderer.xr.setReferenceSpace(localSpace);
+
+      xrSession.addEventListener('end', onSessionEnd);
+      renderer.setAnimationLoop(onFrame);
+    }
+
+    function onSessionEnd() {
+      renderer.setAnimationLoop(null);
+      hitTestSource = null; localSpace = null; xrSession = null;
+      arUI.classList.remove('active');
+      landing.classList.remove('hidden');
+      resetMeasurement();
+      detectSupport();
+    }
+
+    // ---------- Frame loop ----------
+    function onFrame(timestamp, frame) {
+      if (frame && hitTestSource) {
+        const results = frame.getHitTestResults(hitTestSource);
+        if (results.length > 0) {
+          const pose = results[0].getPose(localSpace);
+          reticle.visible = true;
+          reticle.matrix.fromArray(pose.transform.matrix);
+          state.reticleVisible = true;
+          updatePreview();
+        } else {
+          reticle.visible = false;
+          state.reticleVisible = false;
+          hidePreview();
+        }
+      }
+      // Keep labels facing the camera
+      for (const l of state.labels) l.sprite.quaternion.copy(camera.quaternion);
+      if (previewLabel) previewLabel.quaternion.copy(camera.quaternion);
+      renderer.render(scene, camera);
+    }
+
+    // ---------- Measurement logic ----------
+    function reticlePosition() {
+      const p = new THREE.Vector3();
+      p.setFromMatrixPosition(reticle.matrix);
+      return p;
+    }
+
+    function addPoint() {
+      if (!state.reticleVisible) {
+        toast('Move the phone to find a surface first');
+        return;
+      }
+      const pos = reticlePosition();
+      state.points.push(pos.clone());
+      addMarker(pos);
+
+      if (state.points.length >= 2) {
+        const a = state.points[state.points.length - 2];
+        const b = state.points[state.points.length - 1];
+        const seg = drawSegment(a, b);
+        const len = a.distanceTo(b);
+        state.lastLen = len;
+        addSegmentLabel(a, b, len, state.points.length - 1);
+        setReadout(len, 'Last segment');
+        toast('Point added');
+      } else {
+        distLabel.textContent = 'Move to next point';
+        distVal.textContent = '0.0';
+        toast('First point placed');
+      }
+      updateControls();
+      updateHint();
+      haptic(30);
+    }
+
+    function addMarker(pos) {
+      const geo = new THREE.SphereGeometry(0.012, 20, 20);
+      const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x37e0a6, emissiveIntensity: 0.6, roughness: 0.4 });
+      const m = new THREE.Mesh(geo, mat);
+      m.position.copy(pos);
+      scene.add(m);
+      state.markerMeshes.push(m);
+    }
+
+    function drawSegment(a, b) {
+      const dir = new THREE.Vector3().subVectors(b, a);
+      const len = dir.length();
+      const geo = new THREE.CylinderGeometry(0.004, 0.004, len, 12);
+      geo.translate(0, len / 2, 0);
+      geo.rotateX(Math.PI / 2); // align cylinder's +Y to +Z
+      const mat = new THREE.MeshBasicMaterial({ color: 0x37e0a6 });
+      const tube = new THREE.Mesh(geo, mat);
+      tube.position.copy(a);
+      tube.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir.clone().normalize());
+      scene.add(tube);
+      state.segMeshes.push(tube);
+      return tube;
+    }
+
+    function makeLabelSprite(text) {
+      const canvas = document.createElement('canvas');
+      const pad = 24, fs = 52;
+      const ctx = canvas.getContext('2d');
+      ctx.font = `700 ${fs}px -apple-system, Roboto, sans-serif`;
+      const w = ctx.measureText(text).width;
+      canvas.width = Math.ceil(w + pad * 2);
+      canvas.height = fs + pad * 2;
+      const c = canvas.getContext('2d');
+      // pill background
+      c.fillStyle = 'rgba(10,14,20,0.86)';
+      roundRect(c, 0, 0, canvas.width, canvas.height, 26); c.fill();
+      c.lineWidth = 3; c.strokeStyle = 'rgba(55,224,166,0.9)';
+      roundRect(c, 1.5, 1.5, canvas.width - 3, canvas.height - 3, 25); c.stroke();
+      c.font = `700 ${fs}px -apple-system, Roboto, sans-serif`;
+      c.fillStyle = '#eaf6ff'; c.textBaseline = 'middle';
+      c.fillText(text, pad, canvas.height / 2 + 2);
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.anisotropy = 4;
+      const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+      const sprite = new THREE.Sprite(mat);
+      const scale = 0.0016;
+      sprite.scale.set(canvas.width * scale, canvas.height * scale, 1);
+      sprite.renderOrder = 999;
+      sprite._canvasW = canvas.width; sprite._canvasH = canvas.height; sprite._scale = scale;
+      return sprite;
+    }
+
+    function roundRect(c, x, y, w, h, r) {
+      c.beginPath();
+      c.moveTo(x + r, y);
+      c.arcTo(x + w, y, x + w, y + h, r);
+      c.arcTo(x + w, y + h, x, y + h, r);
+      c.arcTo(x, y + h, x, y, r);
+      c.arcTo(x, y, x + w, y, r);
+      c.closePath();
+    }
+
+    function addSegmentLabel(a, b, len, index) {
+      const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
+      mid.y += 0.03;
+      const sprite = makeLabelSprite(formatDistance(len));
+      sprite.position.copy(mid);
+      scene.add(sprite);
+      state.labels.push({ sprite, a, b, len, index });
+    }
+
+    function updatePreview() {
+      if (state.points.length === 0) { hidePreview(); return; }
+      const last = state.points[state.points.length - 1];
+      const cur = reticlePosition();
+      const len = last.distanceTo(cur);
+
+      // dashed preview line
+      if (previewLine) { scene.remove(previewLine); previewLine.geometry.dispose(); }
+      const g = new THREE.BufferGeometry().setFromPoints([last, cur]);
+      const m = new THREE.LineDashedMaterial({ color: 0x4aa8ff, dashSize: 0.03, gapSize: 0.02, transparent: true, opacity: 0.9 });
+      previewLine = new THREE.Line(g, m);
+      previewLine.computeLineDistances();
+      scene.add(previewLine);
+
+      // live preview label
+      const mid = new THREE.Vector3().addVectors(last, cur).multiplyScalar(0.5);
+      mid.y += 0.03;
+      if (!previewLabel) { previewLabel = makeLabelSprite(formatDistance(len)); scene.add(previewLabel); }
+      else updateSpriteText(previewLabel, formatDistance(len));
+      previewLabel.position.copy(mid);
+
+      // live top readout while aiming
+      setReadout(len, 'Aiming…');
+    }
+
+    function hidePreview() {
+      if (previewLine) { scene.remove(previewLine); previewLine.geometry.dispose(); previewLine = null; }
+      if (previewLabel) { scene.remove(previewLabel); previewLabel = null; }
+      if (state.points.length >= 2) setReadout(state.lastLen, 'Last segment');
+    }
+
+    function updateSpriteText(sprite, text) {
+      const newSprite = makeLabelSprite(text);
+      sprite.material.map.dispose();
+      sprite.material.map = newSprite.material.map;
+      sprite.material.needsUpdate = true;
+      sprite.scale.copy(newSprite.scale);
+    }
+
+    // ---------- Undo / clear ----------
+    function undo() {
+      if (state.points.length === 0) return;
+      state.points.pop();
+      const m = state.markerMeshes.pop();
+      if (m) { scene.remove(m); m.geometry.dispose(); }
+      const s = state.segMeshes.pop();
+      if (s) { scene.remove(s); s.geometry.dispose(); }
+      const l = state.labels.pop();
+      if (l) { scene.remove(l.sprite); }
+
+      if (state.points.length >= 2) {
+        const a = state.points[state.points.length - 2];
+        const b = state.points[state.points.length - 1];
+        state.lastLen = a.distanceTo(b);
+        setReadout(state.lastLen, 'Last segment');
+      } else {
+        state.lastLen = 0;
+        setReadout(0, state.points.length === 1 ? 'Move to next point' : 'Last segment');
+      }
+      hidePreview();
+      updateControls();
+      updateHint();
+      haptic(20);
+    }
+
+    function resetMeasurement() {
+      for (const m of state.markerMeshes) { scene.remove(m); m.geometry.dispose(); }
+      for (const s of state.segMeshes) { scene.remove(s); s.geometry.dispose(); }
+      for (const l of state.labels) scene.remove(l.sprite);
+      state.points = []; state.markerMeshes = []; state.segMeshes = []; state.labels = [];
+      state.lastLen = 0;
+      hidePreview();
+      setReadout(0, 'Last segment');
+      updateControls();
+      updateHint();
+    }
+
+    // ---------- Formatting / readout ----------
+    function formatDistance(meters) {
+      const u = UNIT[state.unit];
+      const v = meters * u.f;
+      return `${v.toFixed(u.d)} ${u.label}`;
+    }
+
+    function setReadout(meters, label) {
+      const u = UNIT[state.unit];
+      distVal.textContent = (meters * u.f).toFixed(u.d);
+      distUnit.textContent = u.label;
+      distLabel.textContent = label;
+    }
+
+    function refreshAllLabels() {
+      // rebuild segment labels + readout when unit changes
+      for (const l of state.labels) updateSpriteText(l.sprite, formatDistance(l.len));
+      if (state.points.length >= 2) setReadout(state.lastLen, distLabel.textContent);
+      else setReadout(0, distLabel.textContent);
+    }
+
+    // ---------- UI helpers ----------
+    function updateControls() {
+      const has = state.points.length > 0;
+      undoBtn.disabled = !has;
+      clearBtn.disabled = !has;
+    }
+
+    function updateHint() {
+      const n = state.points.length;
+      if (n === 0) hintEl.innerHTML = 'Find a surface, then tap ⊕ to place your first point';
+      else if (n === 1) hintEl.innerHTML = 'Move to the next point and tap ⊕';
+      else hintEl.innerHTML = 'Tap ⊕ to keep measuring · ↶ undo · 🗑 clear';
+      hintEl.classList.remove('fade');
+      clearTimeout(updateHint._t);
+      if (n >= 1) updateHint._t = setTimeout(() => hintEl.classList.add('fade'), 4000);
+    }
+
+    let toastTimer;
+    function toast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1600);
+    }
+
+    function haptic(ms) { if (navigator.vibrate) try { navigator.vibrate(ms); } catch {} }
+
+    // ---------- Events ----------
+    startBtn.addEventListener('click', startAR);
+    captureBtn.addEventListener('click', addPoint);
+    undoBtn.addEventListener('click', undo);
+    clearBtn.addEventListener('click', () => { resetMeasurement(); toast('Cleared'); });
+    exitBtn.addEventListener('click', () => { if (xrSession) xrSession.end(); });
+
+    document.querySelectorAll('#units button').forEach((b) => {
+      b.addEventListener('click', () => {
+        document.querySelectorAll('#units button').forEach((x) => x.classList.remove('on'));
+        b.classList.add('on');
+        state.unit = b.dataset.u;
+        refreshAllLabels();
+        haptic(10);
+      });
+    });
+
+    detectSupport();
+  </script>
+</body>
+</html>
