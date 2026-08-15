@@ -9,6 +9,7 @@ preview/review outputs.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import time
@@ -25,6 +26,7 @@ from tools.base_tool import (
     ToolStability,
     ToolTier,
 )
+from tools.video.hyperframes_compose import stage_gsap
 
 
 def _write_json(path: str | None, data: dict[str, Any]) -> list[str]:
@@ -555,13 +557,28 @@ class CharacterRigRenderer(BaseTool):
         <path class=\"arm arm-right outline\" d=\"M385 360 C440 330 465 290 475 240\" fill=\"none\" />
       </g>"""
             )
+        workspace_path = Path(
+            inputs.get("workspace_path")
+            or output_path.parent / "hyperframes"
+        )
+        # Vendor GSAP into the workspace when possible — CDN access is often
+        # blocked in sandboxed/remote environments (see stage_gsap).
+        gsap_workspace_src = stage_gsap(workspace_path)
+        if gsap_workspace_src.startswith("http"):
+            preview_gsap_src = gsap_workspace_src
+            composition_gsap_src = gsap_workspace_src
+        else:
+            preview_gsap_src = Path(
+                os.path.relpath(workspace_path / gsap_workspace_src, output_path.parent)
+            ).as_posix()
+            composition_gsap_src = f"../{gsap_workspace_src}"
         html = f"""<!doctype html>
 <html lang=\"en\">
 <head>
   <meta charset=\"utf-8\" />
   <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />
   <title>Character Animation Preview</title>
-  <script src=\"https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js\"></script>
+  <script src=\"{preview_gsap_src}\"></script>
   <style>
     body {{ margin: 0; overflow: hidden; background: #9bd7ff; font-family: system-ui, sans-serif; }}
     #stage {{ width: 100vw; height: 100vh; display: grid; place-items: center; background: linear-gradient(#9bd7ff 0 65%, #75c878 65%); }}
@@ -612,10 +629,6 @@ class CharacterRigRenderer(BaseTool):
             ]
             or [float(inputs.get("duration_seconds", 3))]
         )
-        workspace_path = Path(
-            inputs.get("workspace_path")
-            or output_path.parent / "hyperframes"
-        )
         composition_dir = workspace_path / "compositions"
         composition_dir.mkdir(parents=True, exist_ok=True)
         (workspace_path / "assets").mkdir(parents=True, exist_ok=True)
@@ -654,7 +667,7 @@ class CharacterRigRenderer(BaseTool):
     <svg viewBox=\"0 0 640 640\" role=\"img\" aria-label=\"Character animation scene\">
 {''.join(character_svgs)}
     </svg>
-    <script src=\"https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js\"></script>
+    <script src=\"{composition_gsap_src}\"></script>
     <script>
       window.__timelines = window.__timelines || {{}};
       const tl = gsap.timeline({{ paused: true }});
